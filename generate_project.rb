@@ -58,6 +58,6 @@ end
 project.save(project_path)
 
 scheme = Xcodeproj::XCScheme.new
-scheme.configure_with_targets(targets.values)
+scheme.configure_with_targets(targets.values, true)
 scheme.save_as(project_path, "RelayMic", true)
 puts "Generated #{project_path}"
