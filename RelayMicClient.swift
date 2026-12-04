@@ -32,11 +32,22 @@ private struct DescriptionPayload: Decodable {
     let sdp: String
 }
 
+// WebRTC 的 RTCSdpType.rawValue 是整数，而信令接口需要 "offer"/"answer" 这样的字符串。
+private func sdpTypeName(_ type: RTCSdpType) -> String {
+    switch type {
+    case .offer: return "offer"
+    case .answer: return "answer"
+    case .prAnswer: return "pranswer"
+    case .rollback: return "rollback"
+    @unknown default: return "offer"
+    }
+}
+
 // 只信任 App 内附带的 RelayMic 本地 CA；不全局关闭 TLS 校验。
 final class LocalCATrust: NSObject, URLSessionDelegate {
     private let anchor: SecCertificate?
 
-    init() {
+    override init() {
         var der: CFData?
         if let url = Bundle.main.url(forResource: "ca", withExtension: "pem"),
            let pem = try? String(contentsOf: url, encoding: .utf8) {
@@ -103,7 +114,7 @@ final class RelayMicClient: ObservableObject {
             fail("请输入 HTTPS 地址，例如 https://192.168.2.19:7420")
             return
         }
-        UserDefaults.standard.set(url.absoluteString, serverKey)
+        UserDefaults.standard.set(url.absoluteString, forKey: serverKey)
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self = self, granted else {
@@ -131,7 +142,12 @@ final class RelayMicClient: ObservableObject {
 
     func resumeFromBackground() {
         guard started else { return }
-        configureAudioSession()
+        do {
+            try configureAudioSession()
+        } catch {
+            status = "无法恢复音频会话：\(error.localizedDescription)"
+            return
+        }
         RTCAudioSession.sharedInstance().isAudioEnabled = true
         for connection in connections.values {
             connection.reconnectIfNeeded()
@@ -176,9 +192,9 @@ final class RelayMicClient: ObservableObject {
     }
 
     private func observeAudioNotifications() {
-        NotificationCenter.default.removeObserver(self, name: .AVAudioSessionInterruption, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .AVAudioSessionMediaServicesWereReset, object: nil)
-        NotificationCenter.default.addObserver(forName: .AVAudioSessionInterruption, object: nil, queue: .main) { [weak self] note in
+        NotificationCenter.default.removeObserver(self, name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let self = self, self.started,
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
@@ -191,7 +207,7 @@ final class RelayMicClient: ObservableObject {
                 break
             }
         }
-        NotificationCenter.default.addObserver(forName: .AVAudioSessionMediaServicesWereReset, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             self?.resumeFromBackground()
         }
     }
@@ -200,7 +216,7 @@ final class RelayMicClient: ObservableObject {
         guard started else { return }
         let base = normalizedURL(server) ?? URL(string: "https://192.168.2.19:7420")!
         var targets = [base]
-        getJSON(URL(string: "/api/receivers", relativeTo: base)!) { [weak self] result in
+        getJSON(URL(string: "/api/receivers", relativeTo: base)!) { [weak self] (result: Result<[String], Error>) in
             guard let self = self, self.started else { return }
             switch result {
             case .success(let found):
@@ -222,7 +238,7 @@ final class RelayMicClient: ObservableObject {
         for target in targets {
             guard let url = URL(string: target), normalizedURL(target) != nil else { continue }
             if connections[target] == nil {
-                let connection = ReceiverConnection(url: url, factory: factory, track: track, session: session) { [weak self] state in
+                let connection = ReceiverConnection(url: url, factory: factory, track: track, session: session) { [weak self] in
                     self?.updateStatus()
                 }
                 connections[target] = connection
@@ -266,7 +282,7 @@ final class RelayMicClient: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: String] = ["type": description.type.rawValue, "sdp": description.sdp]
+        let body: [String: String] = ["type": sdpTypeName(description.type), "sdp": description.sdp]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         session.dataTask(with: request) { data, response, error in
             if let error = error { completion(.failure(error)); return }
@@ -350,9 +366,12 @@ private final class ReceiverConnection: NSObject, RTCPeerConnectionDelegate {
                 return
             }
             self.pc = connection
-            let transceiver = connection.addTransceiver(of: .audio, init: RTCRtpTransceiverInit())
-            transceiver.direction = .sendonly
-            transceiver.sender.track = self.track
+            // 直接以发送音轨创建 transceiver，方向为只发送。
+            guard let transceiver = connection.addTransceiver(with: self.track, init: RTCRtpTransceiverInit()) else {
+                self.scheduleRetry("无法创建音频发送通道")
+                return
+            }
+            transceiver.direction = .sendOnly
             self.makeOffer(connection: connection, generation: current)
         }
     }
@@ -405,7 +424,7 @@ private final class ReceiverConnection: NSObject, RTCPeerConnectionDelegate {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["type": offer.type.rawValue, "sdp": offer.sdp])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["type": sdpTypeName(offer.type), "sdp": offer.sdp])
         session.dataTask(with: request) { [weak self] data, response, error in
             guard let self = self, self.generation == current else { return }
             if let error = error { self.scheduleRetry(error.localizedDescription); return }
