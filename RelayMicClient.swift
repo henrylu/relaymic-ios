@@ -182,13 +182,18 @@ final class RelayMicClient: ObservableObject {
 
     private func configureAudioSession() throws {
         let rtcSession = RTCAudioSession.sharedInstance()
-        rtcSession.useManualAudio = true
+        // 由 WebRTC 自己管理音频单元的启停；我们只负责类别和激活。
+        rtcSession.useManualAudio = false
         rtcSession.lockForConfiguration()
         defer { rtcSession.unlockForConfiguration() }
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+        // 只发送不播放，但仍用 .playAndRecord：WebRTC 的音频单元按双向设计，
+        // 纯 .record 类别在部分 iOS 版本上会与其冲突。
+        // 关键：.playAndRecord 下必须用 .allowBluetoothA2DP（.allowBluetooth 会返回 -50）；
+        // .defaultToSpeaker 避免系统默认把音频路由到听筒。
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
         try session.setPreferredInputNumberOfChannels(1)
-        try session.setActive(true)
+        try session.setActive(true, options: [])
     }
 
     private func observeAudioNotifications() {
