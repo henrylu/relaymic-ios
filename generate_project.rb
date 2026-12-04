@@ -57,7 +57,12 @@ end
 
 project.save(project_path)
 
+# 不使用 configure_with_targets（其参数顺序在不同版本间有差异），
+# 改用语义明确的基础方法逐项配置 scheme。
+target = targets["RelayMic"]
 scheme = Xcodeproj::XCScheme.new
-scheme.configure_with_targets(targets["RelayMic"], true)
+scheme.add_build_target(target)
+scheme.set_launch_target(target)
+scheme.add_archive_target(target)
 scheme.save_as(project_path, "RelayMic", true)
 puts "Generated #{project_path}"
