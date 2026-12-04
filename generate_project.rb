@@ -22,8 +22,11 @@ targets = {}
   sources.each { |file| group.new_file(file) }
   resources.each { |file| group.new_file(file) }
   group.new_file("Info.plist")
-  framework_ref = group.new_file("#{webrtc}/ios-arm64/WebRTC.framework")
-  framework_ref.last_known_file_type = "wrapper.framework"
+  # 必须引用 .xcframework 容器本身（而不是内部的 .framework 子目录），
+  # Xcode 才会按目标平台自动选择切片并配置模块搜索路径。
+  framework_ref = group.new_file("#{webrtc}")
+  framework_ref.last_known_file_type = "wrapper.xcframework"
+  framework_ref.name = "WebRTC.xcframework"
 
   source_phase = target.source_build_phase
   sources.each { |file| source_phase.add_file_reference(group[file]) }
