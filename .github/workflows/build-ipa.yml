@@ -27,6 +27,10 @@ jobs:
             "https://api.github.com/repos/stasel/WebRTC/releases/assets/765236425" \
             -o "$RUNNER_TEMP/WebRTC.zip"
           unzip -q "$RUNNER_TEMP/WebRTC.zip" -d Vendor
+          ls Vendor/WebRTC.xcframework
+
+      - name: Generate Xcode project
+        run: ruby generate_project.rb RelayMic.xcodeproj
 
       - name: Archive without signing
         run: |
@@ -35,6 +39,7 @@ jobs:
             -scheme RelayMic \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/RelayMic.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
