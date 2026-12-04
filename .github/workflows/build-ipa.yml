@@ -20,12 +20,25 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
 
       - name: Download WebRTC
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p Vendor
-          curl --fail --location --retry 3 \
-            -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/stasel/WebRTC/releases/assets/765236425" \
-            -o "$RUNNER_TEMP/WebRTC.zip"
+          # 优先用官方发布页直链；失败时回退到 GitHub API 资源接口。
+          URLS=(
+            "https://github.com/stasel/WebRTC/releases/download/158.0.0/WebRTC-M158.xcframework.zip"
+            "https://api.github.com/repos/stasel/WebRTC/releases/assets/765236425"
+          )
+          for url in "${URLS[@]}"; do
+            echo "Trying $url"
+            if curl --silent --show-error --fail --location --retry 3 --retry-delay 5 \
+                 -H "Authorization: Bearer ${GH_TOKEN}" \
+                 -H "Accept: application/octet-stream" \
+                 "$url" -o "$RUNNER_TEMP/WebRTC.zip"; then
+              break
+            fi
+          done
+          test -s "$RUNNER_TEMP/WebRTC.zip"
           unzip -q "$RUNNER_TEMP/WebRTC.zip" -d Vendor
           ls Vendor/WebRTC.xcframework
 
