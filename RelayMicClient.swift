@@ -366,12 +366,14 @@ private final class ReceiverConnection: NSObject, RTCPeerConnectionDelegate {
                 return
             }
             self.pc = connection
-            // 直接以发送音轨创建 transceiver，方向为只发送。
-            guard let transceiver = connection.addTransceiver(with: self.track, init: RTCRtpTransceiverInit()) else {
+            // 直接以发送音轨创建 transceiver，方向在初始化时指定（direction 属性只读）。
+            let initOptions = RTCRtpTransceiverInit()
+            initOptions.direction = .sendOnly
+            guard let transceiver = connection.addTransceiver(with: self.track, init: initOptions) else {
                 self.scheduleRetry("无法创建音频发送通道")
                 return
             }
-            transceiver.direction = .sendOnly
+            _ = transceiver
             self.makeOffer(connection: connection, generation: current)
         }
     }
