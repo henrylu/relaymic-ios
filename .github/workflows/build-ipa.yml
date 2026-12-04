@@ -1,0 +1,59 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+
+      - name: Download WebRTC
+        run: |
+          mkdir -p Vendor
+          curl --fail --location --retry 3 \
+            -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/stasel/WebRTC/releases/assets/765236425" \
+            -o "$RUNNER_TEMP/WebRTC.zip"
+          unzip -q "$RUNNER_TEMP/WebRTC.zip" -d Vendor
+
+      - name: Archive without signing
+        run: |
+          xcodebuild \
+            -project RelayMic.xcodeproj \
+            -scheme RelayMic \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/RelayMic.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive
+
+      - name: Package IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto "$RUNNER_TEMP/RelayMic.xcarchive/Products/Applications/RelayMic.app" "$RUNNER_TEMP/Payload/RelayMic.app"
+          cd "$RUNNER_TEMP"
+          zip -qr RelayMic-unsigned.ipa Payload
+          shasum -a 256 RelayMic-unsigned.ipa > RelayMic-unsigned.ipa.sha256
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: RelayMic-unsigned-ipa
+          path: |
+            ${{ runner.temp }}/RelayMic-unsigned.ipa
+            ${{ runner.temp }}/RelayMic-unsigned.ipa.sha256
+          retention-days: 7
+          if-no-files-found: error
