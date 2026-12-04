@@ -33,6 +33,10 @@ targets = {}
 
   resources_phase = target.resources_build_phase
   resources.each { |file| resources_phase.add_file_reference(group[file]) }
+  # Asset Catalog 包含 App 图标，由 actool 编译并自动写入 CFBundleIcons。
+  assets = group.new_file("Assets.xcassets")
+  assets.last_known_file_type = "folder.assetcatalog"
+  resources_phase.add_file_reference(assets)
 
   frameworks_phase = target.frameworks_build_phase
   frameworks_phase.add_file_reference(framework_ref)
@@ -51,6 +55,8 @@ targets = {}
     config.build_settings["DEVELOPMENT_TEAM"] = ""
     config.build_settings["ENABLE_BITCODE"] = "NO"
     config.build_settings["MARKETING_VERSION"] = "1.0"
+    # 图标通过 Asset Catalog 提供（见工作流生成的 Assets.xcassets）。
+    config.build_settings["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
     config.build_settings["CURRENT_PROJECT_VERSION"] = "1"
     config.build_settings["TARGETED_DEVICE_FAMILY"] = "1"
     config.build_settings["SWIFT_VERSION"] = "5.0"
