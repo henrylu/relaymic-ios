@@ -89,6 +89,8 @@ final class RelayMicClient: ObservableObject {
     @Published var status = "未开始"
     @Published var message = ""
     @Published var receivers: [String] = []
+    /// 实际生效的音频会话配置名，便于在界面上确认降级路径。
+    @Published var audioConfigNote = ""
 
     private let trust = LocalCATrust()
     private lazy var session: URLSession = {
@@ -180,20 +182,71 @@ final class RelayMicClient: ObservableObject {
         }
     }
 
+    // 不同 iOS 版本、不同音频路由（蓝牙耳机/车载/外接麦克风）下，
+    // AVAudioSession 愿意接受的选项组合并不一致；任何一个不被接受的参数
+    // 都会让 setCategory / setActive 直接返回 OSStatus -50（paramErr）。
+    // 因此这里按"兼容性从高到低"逐个尝试，只要有一个成功就继续，
+    // 全部失败时把每一步的错误码都带出来，方便定位。
+    private struct AudioCandidate {
+        let name: String
+        let mode: AVAudioSession.Mode
+        let options: AVAudioSession.CategoryOptions
+        let activate: Bool
+    }
+
+    private func audioCandidates() -> [AudioCandidate] {
+        [
+            // 最完整：允许蓝牙 A2DP 输出 + 默认走扬声器。
+            AudioCandidate(name: "A2DP+外放", mode: .default,
+                           options: [.allowBluetoothA2DP, .defaultToSpeaker], activate: true),
+            // 通话类模式 + 传统蓝牙选项，部分设备只认这一组。
+            AudioCandidate(name: "蓝牙+外放", mode: .voiceChat,
+                           options: [.allowBluetooth, .defaultToSpeaker], activate: true),
+            // 最小化选项：先保证能启动，其余交给 WebRTC 自己处理。
+            AudioCandidate(name: "仅外放", mode: .default, options: [.defaultToSpeaker], activate: true),
+            AudioCandidate(name: "无选项", mode: .default, options: [], activate: true),
+            // 兜底：只设类别，激活交给 WebRTC（useManualAudio = false 时它会自行激活）。
+            AudioCandidate(name: "仅设类别", mode: .default, options: [], activate: false),
+        ]
+    }
+
     private func configureAudioSession() throws {
         let rtcSession = RTCAudioSession.sharedInstance()
         // 由 WebRTC 自己管理音频单元的启停；我们只负责类别和激活。
         rtcSession.useManualAudio = false
         rtcSession.lockForConfiguration()
         defer { rtcSession.unlockForConfiguration() }
+
         let session = AVAudioSession.sharedInstance()
-        // 只发送不播放，但仍用 .playAndRecord：WebRTC 的音频单元按双向设计，
-        // 纯 .record 类别在部分 iOS 版本上会与其冲突。
-        // 关键：.playAndRecord 下必须用 .allowBluetoothA2DP（.allowBluetooth 会返回 -50）；
-        // .defaultToSpeaker 避免系统默认把音频路由到听筒。
-        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
-        try session.setPreferredInputNumberOfChannels(1)
-        try session.setActive(true, options: [])
+        var failures: [String] = []
+
+        for candidate in audioCandidates() {
+            do {
+                try session.setCategory(.playAndRecord, mode: candidate.mode, options: candidate.options)
+            } catch {
+                failures.append("\(candidate.name)/设类别:\(osStatus(of: error))")
+                continue
+            }
+            if candidate.activate {
+                do {
+                    try session.setActive(true, options: [])
+                } catch {
+                    failures.append("\(candidate.name)/激活:\(osStatus(of: error))")
+                    continue
+                }
+            }
+            audioConfigNote = candidate.name
+            return
+        }
+
+        throw NSError(domain: "RelayMicAudio", code: -1, userInfo: [
+            NSLocalizedDescriptionKey: "已尝试全部音频配置均失败（" + failures.joined(separator: "；") + "）",
+        ])
+    }
+
+    private func osStatus(of error: Error) -> String {
+        let ns = error as NSError
+        return ns.domain == NSOSStatusErrorDomain ? "OSStatus \(ns.code)" : "\(ns.domain) \(ns.code)"
     }
 
     private func observeAudioNotifications() {
