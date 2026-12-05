@@ -34,6 +34,12 @@ struct ContentView: View {
                         Text(client.message)
                             .foregroundStyle(.secondary)
                     }
+
+                    if !client.audioConfigNote.isEmpty {
+                        Text("音频配置：\(client.audioConfigNote)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if client.isRecording && !client.receivers.isEmpty {
